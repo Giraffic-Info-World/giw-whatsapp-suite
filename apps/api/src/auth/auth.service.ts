@@ -11,6 +11,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import type { AccessTokenPayload } from './auth.types';
 import type { LoginDto } from './dto/login.dto';
 import type { RegisterDto } from './dto/register.dto';
+import type { AcceptInvitationDto } from './dto/accept-invitation.dto';
 
 const ACCESS_TOKEN_SECONDS = 15 * 60;
 const REFRESH_TOKEN_DAYS = 30;
@@ -180,6 +181,106 @@ export class AuthService {
       data: { revokedAt: new Date() },
     });
     return { success: true };
+  }
+
+
+  async acceptInvitation(dto: AcceptInvitationDto) {
+    const tokenHash = this.hashToken(dto.token);
+    const now = new Date();
+    const invitation = await this.prisma.invitation.findUnique({
+      where: { tokenHash },
+      select: {
+        id: true,
+        email: true,
+        role: true,
+        workspaceId: true,
+        status: true,
+        expiresAt: true,
+        workspace: { select: { status: true } },
+      },
+    });
+
+    if (
+      !invitation ||
+      invitation.status !== 'PENDING' ||
+      invitation.expiresAt <= now ||
+      invitation.workspace.status !== 'ACTIVE'
+    ) {
+      throw new UnauthorizedException('Invitation is invalid or expired.');
+    }
+
+    const result = await this.prisma.$transaction(async (tx) => {
+      const claimed = await tx.invitation.updateMany({
+        where: {
+          id: invitation.id,
+          status: 'PENDING',
+          expiresAt: { gt: now },
+        },
+        data: { status: 'ACCEPTED', acceptedAt: now },
+      });
+      if (claimed.count !== 1) {
+        throw new UnauthorizedException('Invitation is invalid or has already been used.');
+      }
+
+      let user = await tx.user.findUnique({
+        where: { email: invitation.email },
+        select: { id: true, email: true, name: true, status: true },
+      });
+
+      if (user && user.status !== UserStatus.ACTIVE) {
+        throw new UnauthorizedException('This account is not active.');
+      }
+
+      if (!user) {
+        if (!dto.password) {
+          throw new ConflictException('A password is required to create your account.');
+        }
+        const passwordHash = await bcrypt.hash(dto.password, 12);
+        user = await tx.user.create({
+          data: {
+            email: invitation.email,
+            passwordHash,
+            name: dto.name?.trim(),
+            status: UserStatus.ACTIVE,
+          },
+          select: { id: true, email: true, name: true, status: true },
+        });
+      }
+
+      const existingMembership = await tx.membership.findUnique({
+        where: {
+          workspaceId_userId: {
+            workspaceId: invitation.workspaceId,
+            userId: user.id,
+          },
+        },
+        select: { id: true, isActive: true },
+      });
+      if (existingMembership?.isActive) {
+        throw new ConflictException('This user is already a member of the workspace.');
+      }
+
+      const membership = await tx.membership.upsert({
+        where: {
+          workspaceId_userId: {
+            workspaceId: invitation.workspaceId,
+            userId: user.id,
+          },
+        },
+        create: {
+          workspaceId: invitation.workspaceId,
+          userId: user.id,
+          role: invitation.role,
+        },
+        update: { role: invitation.role, isActive: true },
+        select: { id: true, role: true, workspaceId: true },
+      });
+
+      return { user, membership };
+    });
+
+    const tokens = await this.issueSession(result.user);
+    return { ...tokens, user: result.user, membership: result.membership };
   }
 
   async getProfile(userId: string) {
