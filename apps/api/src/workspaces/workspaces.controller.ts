@@ -96,7 +96,7 @@ export class WorkspacesController {
       },
     });
 
-    const baseUrl = process.env.WEB_APP_URL ? process.env.WEB_APP_URL.replace(/\\/+$/, '') : undefined;
+    const baseUrl = process.env.WEB_APP_URL ? process.env.WEB_APP_URL.replace(/\/+$/, '') : undefined;
     const invitationUrl = `${baseUrl || ''}/accept-invitation?token=${encodeURIComponent(token)}`;
     return {
       invitation,
