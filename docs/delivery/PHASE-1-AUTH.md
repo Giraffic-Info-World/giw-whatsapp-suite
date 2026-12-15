@@ -7,9 +7,10 @@
 - Short-lived signed access tokens (15 minutes).
 - Opaque refresh tokens stored only as SHA-256 hashes.
 - Refresh-token rotation with one-time use enforcement.
-- Logout revokes the current session.
+- Logout revokes the current session; API guard checks session revocation on protected requests.
 - Authenticated profile endpoint.
 - Authenticated workspace listing limited to the user's active memberships.
+- Workspace member directory restricted to OWNER and ADMIN roles.
 
 ## API routes
 - POST /api/v1/auth/register
@@ -18,6 +19,7 @@
 - POST /api/v1/auth/logout (Bearer access token)
 - GET /api/v1/auth/me (Bearer access token)
 - GET /api/v1/workspaces (Bearer access token)
+- GET /api/v1/workspaces/:workspaceId/members (OWNER or ADMIN membership)
 
 ## Security notes and remaining work
 - Configure a unique random AUTH_SESSION_SECRET (at least 32 random bytes) outside source control.
